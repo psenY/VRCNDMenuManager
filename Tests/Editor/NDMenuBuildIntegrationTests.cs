@@ -130,8 +130,8 @@ namespace Custom.NDMenuManager.Tests.Editor
             group.options.Add(new ToggleGroupOption { optionName = "A", objectTargets = new List<GameObjectToggleTarget> { new GameObjectToggleTarget { targetObject = outfitA, activeWhenOn = true } } });
             group.options.Add(new ToggleGroupOption { optionName = "B", objectTargets = new List<GameObjectToggleTarget> { new GameObjectToggleTarget { targetObject = outfitB, activeWhenOn = true } } });
 
-            // Run REAL NDMF AvatarProcessor.ProcessAvatar
-            var clone = Track(AvatarProcessor.ProcessAvatar(avatarGo));
+            // Run REAL NDMF AvatarProcessor.ManualProcessAvatar (clones & runs full pipeline)
+            var clone = Track(AvatarProcessor.ManualProcessAvatar(avatarGo));
             Assert.IsNotNull(clone);
 
             var builtDesc = clone.GetComponent<VRCAvatarDescriptor>();
