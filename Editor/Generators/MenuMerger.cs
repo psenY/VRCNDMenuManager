@@ -16,7 +16,10 @@ namespace Custom.NDMenuManager.Editor.Generators
             MenuOrderContext orderContext = null)
         {
             if (menu == null || toggle == null) return;
-            string paramName = string.IsNullOrEmpty(toggle.ParameterName) ? toggle.MenuName : toggle.ParameterName;
+            string paramName = toggle.UseIntParameter
+                ? AvatarParameterPolicy.NormalizeParameterName(toggle.ParameterName, "Wardrobe_Select")
+                : AvatarParameterPolicy.NormalizeParameterName(
+                    string.IsNullOrEmpty(toggle.ParameterName) ? toggle.MenuName : toggle.ParameterName, "Toggle");
 
             var control = new VRCExpressionsMenu.Control
             {
@@ -43,7 +46,8 @@ namespace Custom.NDMenuManager.Editor.Generators
             MenuOrderContext orderContext = null)
         {
             if (menu == null || puppet == null) return;
-            string paramName = string.IsNullOrEmpty(puppet.ParameterName) ? puppet.MenuName : puppet.ParameterName;
+            string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                string.IsNullOrEmpty(puppet.ParameterName) ? puppet.MenuName : puppet.ParameterName, "Radial");
 
             var control = new VRCExpressionsMenu.Control
             {
@@ -69,7 +73,8 @@ namespace Custom.NDMenuManager.Editor.Generators
             Action<VRCExpressionsMenu> onMenuCreated = null)
         {
             if (parentMenu == null || group == null) return;
-            string paramName = string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName;
+            string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName, "Group");
 
             var groupSubMenu = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
             groupSubMenu.name = $"SubMenu_{group.MenuName}";

@@ -103,7 +103,7 @@ namespace Custom.NDMenuManager.Tests.Editor
             hatGo.transform.SetParent(folderGo.transform);
             var hatToggle = hatGo.AddComponent<NDToggleItem>();
             hatToggle.MenuName = "Hat";
-            hatToggle.ParameterName = "ND_Hat";
+            hatToggle.ParameterName = "ND Hat"; // spaces must normalize identically across params, FX & menu
             hatToggle.Synced = true;
             hatToggle.Saved = true;
             hatToggle.objectTargets.Add(new GameObjectToggleTarget { targetObject = hatGo, activeWhenOn = true });
@@ -166,9 +166,12 @@ namespace Custom.NDMenuManager.Tests.Editor
             Assert.AreEqual("Off", groupCtrl.subMenu.controls[0].name);
             Assert.AreEqual(0f, groupCtrl.subMenu.controls[0].value);
 
-            // 6. Auto-detected Write Defaults ON applied to generated FX layers
+            // 6. Auto-detected Write Defaults ON applied to generated FX layers & normalized param matches everywhere
+            Assert.IsNotNull(builtDesc.expressionParameters.FindParameter("ND_Hat"));
+            Assert.IsTrue(mergedFolder.subMenu.controls.Any(c => c.name == "Hat" && c.parameter.name == "ND_Hat"));
             var builtFx = builtDesc.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
             Assert.IsNotNull(builtFx);
+            Assert.IsTrue(builtFx.parameters.Any(p => p.name == "ND_Hat"));
             var hatLayer = builtFx.layers.FirstOrDefault(l => l.name == "ND_Hat");
             Assert.IsNotNull(hatLayer);
             Assert.IsTrue(hatLayer.stateMachine.states.All(s => s.state.writeDefaultValues),

@@ -80,7 +80,8 @@ namespace Custom.NDMenuManager.Editor.Generators
             bool writeDefaults = false,
             Action<UnityEngine.Object> onAssetCreated = null)
         {
-            string paramName = string.IsNullOrEmpty(toggle.ParameterName) ? toggle.MenuName : toggle.ParameterName;
+            string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                string.IsNullOrEmpty(toggle.ParameterName) ? toggle.MenuName : toggle.ParameterName, "Toggle");
             var actualType = AddParameterIfMissing(controller, paramName, AnimatorControllerParameterType.Bool, toggle.DefaultValue);
 
             var layerName = MakeUniqueLayerName(controller, $"ND_{toggle.MenuName}");
@@ -131,7 +132,8 @@ namespace Custom.NDMenuManager.Editor.Generators
             if (group == null || group.options == null || group.options.Count == 0 || optionClips == null || optionClips.Count == 0)
                 return;
 
-            string paramName = string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName;
+            string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName, "Group");
             int defaultVal = Mathf.Clamp(group.DefaultIndex, 0, optionClips.Count - 1);
 
             var actualType = AddParameterIfMissing(controller, paramName, AnimatorControllerParameterType.Int, defaultVal);
@@ -333,7 +335,8 @@ namespace Custom.NDMenuManager.Editor.Generators
             bool writeDefaults = false,
             Action<UnityEngine.Object> onAssetCreated = null)
         {
-            string paramName = string.IsNullOrEmpty(puppet.ParameterName) ? puppet.MenuName : puppet.ParameterName;
+            string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                string.IsNullOrEmpty(puppet.ParameterName) ? puppet.MenuName : puppet.ParameterName, "Radial");
             AddParameterIfMissing(controller, paramName, AnimatorControllerParameterType.Float, puppet.DefaultValue);
 
             var layerName = MakeUniqueLayerName(controller, $"ND_{puppet.MenuName}");
