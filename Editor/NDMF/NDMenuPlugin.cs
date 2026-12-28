@@ -7,7 +7,7 @@ namespace Custom.NDMenuManager.Editor.NDMF
 {
     public class NDMenuPlugin : Plugin<NDMenuPlugin>
     {
-        public override string QualifiedName => "com.custom.nd-menu-manager";
+        public override string QualifiedName => "pseny7.vrc.nd-menu-manager";
         public override string DisplayName => "psenY7 ND Menu Manager";
 
         protected override void Configure()
@@ -18,8 +18,7 @@ namespace Custom.NDMenuManager.Editor.NDMF
                     NDMenuBuildPass.Execute(ctx);
                 });
 
-            // Report last. This pass only reads: by Optimizing the menu also contains what Modular
-            // Avatar and the other plugins installed during Transforming.
+            // Read-only reporting & validation pass after Modular Avatar and other Transforming plugins run.
             InPhase(BuildPhase.Optimizing)
                 .Run("Report ND Menu result", ctx =>
                 {

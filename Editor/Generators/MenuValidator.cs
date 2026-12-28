@@ -1,38 +1,61 @@
+using System;
 using System.Collections.Generic;
+using System.Text;
 using VRC.SDK3.Avatars.ScriptableObjects;
+using Custom.NDMenuManager.Editor.Core;
 
 namespace Custom.NDMenuManager.Editor.Generators
 {
+    public enum MenuIssueSeverity
+    {
+        Info,
+        Warning,
+        Error
+    }
+
+    public sealed class MenuValidationIssue
+    {
+        public MenuIssueSeverity Severity { get; }
+        public string Message { get; }
+
+        public MenuValidationIssue(MenuIssueSeverity severity, string message)
+        {
+            Severity = severity;
+            Message = message;
+        }
+    }
+
     /// <summary>
-    /// Reports menu problems that would otherwise only show up in game.
-    ///
-    /// The one that costs real time is a control whose parameter is not declared in Expression
-    /// Parameters: the entry looks fine in the editor, does nothing when pressed, and nothing
-    /// anywhere says why. Findings are aggregated per parameter, because one undeclared parameter
-    /// usually backs several entries.
-    ///
-    /// Read-only: this never changes the menu.
+    /// Read-only validator reporting menu issues that would otherwise only surface in VRChat:
+    /// undeclared parameters, duplicate control names, unnamed sub-menus, cyclic menu references,
+    /// excessive nesting depth (&gt;4 / &gt;8), and folders exceeding 64 controls.
     /// </summary>
     public static class MenuValidator
     {
-        private const int MaxDepth = 8;
+        private const int RecommendedMaxDepth = 4;
+        private const int HardMaxDepth = 8;
+        private const int RecommendedMaxControlsInFolder = 64;
         private const string Tag = "[NDMenuManager] ";
 
-        /// <summary>
-        /// Returns a report of menu problems, or an empty string when there are none.
-        /// Sub-menu controls are skipped: their parameter field is not what drives them.
-        /// </summary>
-        public static string BuildFindings(VRCExpressionsMenu root,
-            VRCExpressionParameters parameters, int maxFindings = 20)
+        public static List<MenuValidationIssue> Validate(VRCExpressionsMenu root, VRCExpressionParameters parameters)
         {
-            if (root == null) return "";
+            var issues = new List<MenuValidationIssue>();
+            if (root == null) return issues;
 
-            var findings = new List<string>();
-            var missing = new Dictionary<string, List<string>>();
             var declared = DeclaredNames(parameters);
-            var visited = new HashSet<VRCExpressionsMenu>();
+            var missing = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            var visitedOnStack = new HashSet<VRCExpressionsMenu>();
+            var visitedGlobal = new HashSet<VRCExpressionsMenu>();
+            var totalControls = 0;
 
-            Walk(root, "", 0, visited, declared, missing, findings);
+            Walk(root, "", 0, visitedOnStack, visitedGlobal, declared, missing, issues, ref totalControls);
+
+            if (totalControls > RecommendedMaxControlsInFolder)
+            {
+                issues.Add(new MenuValidationIssue(
+                    MenuIssueSeverity.Warning,
+                    $"menu tree contains {totalControls} total controls (>{RecommendedMaxControlsInFolder}); consider organizing into fewer top-level folders or enabling bucketed paging"));
+            }
 
             foreach (var pair in missing)
             {
@@ -41,34 +64,88 @@ namespace Custom.NDMenuManager.Editor.Generators
                     ? string.Join(", ", where.ToArray())
                     : string.Join(", ", where.GetRange(0, 3).ToArray()) + ", ...";
 
-                findings.Add("parameter '" + pair.Key + "' is used by " + where.Count
-                    + " control(s) but is not declared in Expression Parameters, so they do nothing in game ("
-                    + sample + ")");
+                issues.Add(new MenuValidationIssue(
+                    MenuIssueSeverity.Warning,
+                    $"parameter '{pair.Key}' is used by {where.Count} control(s) but is not declared in Expression Parameters, so they do nothing in game ({sample})"));
             }
 
-            if (findings.Count == 0) return "";
+            return issues;
+        }
 
-            var limit = findings.Count > maxFindings ? maxFindings : findings.Count;
-            var sb = new System.Text.StringBuilder();
-            sb.Append(Tag).Append(findings.Count).AppendLine(" menu finding(s):");
-            for (var i = 0; i < limit; i++) sb.Append(Tag).Append("  - ").AppendLine(findings[i]);
-            if (findings.Count > limit)
-                sb.Append(Tag).Append("  ... ").Append(findings.Count - limit).AppendLine(" more");
+        public static string BuildFindings(
+            VRCExpressionsMenu root,
+            VRCExpressionParameters parameters,
+            int maxFindings = 20)
+        {
+            var issues = Validate(root, parameters);
+            if (issues.Count == 0) return "";
+
+            var limit = issues.Count > maxFindings ? maxFindings : issues.Count;
+            var sb = new StringBuilder();
+            sb.Append(Tag).Append(issues.Count).AppendLine(" menu finding(s):");
+            for (var i = 0; i < limit; i++)
+                sb.Append(Tag).Append("  - ").AppendLine(issues[i].Message);
+            if (issues.Count > limit)
+                sb.Append(Tag).Append("  ... ").Append(issues.Count - limit).AppendLine(" more");
 
             return sb.ToString().TrimEnd();
         }
 
-        private static void Walk(VRCExpressionsMenu menu, string path, int depth,
-            HashSet<VRCExpressionsMenu> visited, HashSet<string> declared,
-            Dictionary<string, List<string>> missing, List<string> findings)
+        private static void Walk(
+            VRCExpressionsMenu menu,
+            string path,
+            int depth,
+            HashSet<VRCExpressionsMenu> onStack,
+            HashSet<VRCExpressionsMenu> visitedGlobal,
+            HashSet<string> declared,
+            Dictionary<string, List<string>> missing,
+            List<MenuValidationIssue> issues,
+            ref int totalControls)
         {
-            if (menu == null || depth > MaxDepth || !visited.Add(menu)) return;
+            if (menu == null) return;
 
             var here = string.IsNullOrEmpty(path) ? "(top level)" : path;
 
-            var counts = new Dictionary<string, int>();
-            if (menu.controls != null)
+            if (onStack.Contains(menu))
             {
+                issues.Add(new MenuValidationIssue(
+                    MenuIssueSeverity.Warning,
+                    $"cyclic sub-menu reference detected at '{here}' -> '{menu.name}'"));
+                return;
+            }
+
+            if (depth > HardMaxDepth)
+            {
+                issues.Add(new MenuValidationIssue(
+                    MenuIssueSeverity.Warning,
+                    $"menu '{here}' exceeds max traversal depth ({HardMaxDepth}); deeper entries were not validated"));
+                return;
+            }
+
+            if (!visitedGlobal.Add(menu)) return;
+
+            if (depth > RecommendedMaxDepth)
+            {
+                issues.Add(new MenuValidationIssue(
+                    MenuIssueSeverity.Info,
+                    $"menu '{here}' is nested {depth} levels deep (>{RecommendedMaxDepth})"));
+            }
+
+            onStack.Add(menu);
+            try
+            {
+                if (menu.controls == null) return;
+
+                totalControls += menu.controls.Count;
+
+                if (menu.controls.Count > MenuPager.ControlsPerPage)
+                {
+                    issues.Add(new MenuValidationIssue(
+                        MenuIssueSeverity.Warning,
+                        $"menu '{here}' has {menu.controls.Count} controls (exceeds VRChat limit of {MenuPager.ControlsPerPage})"));
+                }
+
+                var counts = new Dictionary<string, int>(StringComparer.Ordinal);
                 foreach (var control in menu.controls)
                 {
                     if (control == null) continue;
@@ -76,39 +153,49 @@ namespace Custom.NDMenuManager.Editor.Generators
                     counts.TryGetValue(name, out var seen);
                     counts[name] = seen + 1;
                 }
-            }
 
-            foreach (var pair in counts)
-            {
-                if (pair.Value > 1)
+                foreach (var pair in counts)
                 {
-                    findings.Add("menu '" + here + "' has " + pair.Value + " controls named '" + pair.Key
-                        + "'; players cannot tell them apart");
-                }
-            }
-
-            if (menu.controls == null) return;
-
-            foreach (var control in menu.controls)
-            {
-                if (control == null) continue;
-
-                if (control.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
-                {
-                    if (string.IsNullOrEmpty(control.name))
-                        findings.Add("menu '" + here + "' has an unnamed sub-menu, which shows up as a blank entry");
-
-                    var childPath = string.IsNullOrEmpty(control.name) ? here : here + "/" + control.name;
-                    Walk(control.subMenu, childPath, depth + 1, visited, declared, missing, findings);
-                    continue;
+                    if (pair.Value > 1)
+                    {
+                        issues.Add(new MenuValidationIssue(
+                            MenuIssueSeverity.Warning,
+                            $"menu '{here}' has {pair.Value} controls named '{pair.Key}'; players cannot tell them apart"));
+                    }
                 }
 
-                NoteReferences(control, here, declared, missing);
+                foreach (var control in menu.controls)
+                {
+                    if (control == null) continue;
+
+                    if (control.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
+                    {
+                        if (string.IsNullOrEmpty(control.name))
+                        {
+                            issues.Add(new MenuValidationIssue(
+                                MenuIssueSeverity.Warning,
+                                $"menu '{here}' has an unnamed sub-menu, which shows up as a blank entry"));
+                        }
+
+                        var childPath = string.IsNullOrEmpty(control.name) ? here : here + "/" + control.name;
+                        Walk(control.subMenu, childPath, depth + 1, onStack, visitedGlobal, declared, missing, issues, ref totalControls);
+                        continue;
+                    }
+
+                    NoteReferences(control, here, declared, missing);
+                }
+            }
+            finally
+            {
+                onStack.Remove(menu);
             }
         }
 
-        private static void NoteReferences(VRCExpressionsMenu.Control control, string menuPath,
-            HashSet<string> declared, Dictionary<string, List<string>> missing)
+        private static void NoteReferences(
+            VRCExpressionsMenu.Control control,
+            string menuPath,
+            HashSet<string> declared,
+            Dictionary<string, List<string>> missing)
         {
             if (declared == null) return;
 
@@ -120,13 +207,14 @@ namespace Custom.NDMenuManager.Editor.Generators
             {
                 foreach (var parameter in control.subParameters)
                 {
-                    if (parameter != null && !string.IsNullOrEmpty(parameter.name)) names.Add(parameter.name);
+                    if (parameter != null && !string.IsNullOrEmpty(parameter.name))
+                        names.Add(parameter.name);
                 }
             }
 
             foreach (var name in names)
             {
-                if (declared.Contains(name)) continue;
+                if (AvatarParameterPolicy.IsPredefinedSdkParameter(name) || declared.Contains(name)) continue;
 
                 if (!missing.TryGetValue(name, out var where))
                 {
@@ -143,10 +231,11 @@ namespace Custom.NDMenuManager.Editor.Generators
         {
             if (parameters == null || parameters.parameters == null) return null;
 
-            var declared = new HashSet<string>();
+            var declared = new HashSet<string>(StringComparer.Ordinal);
             foreach (var parameter in parameters.parameters)
             {
-                if (parameter != null && !string.IsNullOrEmpty(parameter.name)) declared.Add(parameter.name);
+                if (parameter != null && !string.IsNullOrEmpty(parameter.name))
+                    declared.Add(parameter.name);
             }
 
             return declared;

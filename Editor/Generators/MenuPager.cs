@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using VRC.SDK3.Avatars.ScriptableObjects;
@@ -6,32 +7,23 @@ namespace Custom.NDMenuManager.Editor.Generators
 {
     /// <summary>
     /// Final-pass menu pagination.
-    ///
-    /// VRChat renders at most VRCExpressionsMenu.MAX_CONTROLS controls on one menu page. If a menu
-    /// holds more than that, the client drops or reshuffles the overflow, so we split it ourselves
-    /// before the avatar is built and link the pages with a "next page" sub-menu control.
-    ///
-    /// The algorithm mirrors VRCFury's MenuSplitter.SplitMenus:
-    ///   - a split page keeps MAX_CONTROLS - 1 controls, the last slot is the next-page link;
-    ///   - the remainder moves into a new page, which is split again if it is still too big;
-    ///   - the loop stops at MAX_CONTROLS - 1, so a trailing chunk of exactly MAX_CONTROLS stays
-    ///     whole on its page instead of becoming "7 items plus a page holding one item" (the same
-    ///     outcome KaoruBoy's VRC-Expression-Menu-As-Code reaches with an explicit special case).
-    ///
-    /// VRCFury runs its splitter at the very end of its own pipeline; this must likewise stay at
-    /// the end of NDMenuBuildPass, after every MenuMerger call, or freshly added controls can
-    /// overflow a page again with nothing left to fix it.
+    /// - For 9..bucketThreshold controls (default 64): iteratively chains 7 controls + "Next Page"
+    ///   submenu (matching Modular Avatar & VRCFury).
+    /// - For &gt;bucketThreshold controls when autoBucket is enabled: partitions controls into balanced
+    ///   "Page 1", "Page 2", ... submenus (recursively bucketed if needed) so navigation depth stays
+    ///   shallow instead of creating a deep linked chain.
+    /// - Cycle-safe via visited set so cyclic SubMenu graphs never loop infinitely.
     /// </summary>
     public static class MenuPager
     {
         public const string DefaultNextPageText = "Next Page";
+        public const string DefaultPagePrefix = "Page ";
+        public const int DefaultBucketThreshold = 64;
 
-        // Guard against SDK releases that report an unreasonable MAX_CONTROLS.
         private const int MaxReasonableControls = 1000;
         private const int FallbackControlsPerPage = 8;
         private const int MinControlsPerPage = 2;
 
-        /// <summary>Controls VRChat can show on one page, with a sanity fallback.</summary>
         public static int ControlsPerPage
         {
             get
@@ -42,16 +34,18 @@ namespace Custom.NDMenuManager.Editor.Generators
             }
         }
 
-        /// <summary>
-        /// Splits every page of the menu tree that exceeds the per-page control limit.
-        /// Returns the number of next-page menus created.
-        /// </summary>
-        public static int SplitAll(VRCExpressionsMenu root,
-            string nextPageText = DefaultNextPageText, Texture2D nextPageIcon = null)
+        public static int SplitAll(
+            VRCExpressionsMenu root,
+            string nextPageText = DefaultNextPageText,
+            Texture2D nextPageIcon = null,
+            bool autoBucketLargeMenus = true,
+            int bucketThreshold = DefaultBucketThreshold,
+            Action<VRCExpressionsMenu> onMenuCreated = null)
         {
             if (root == null) return 0;
 
             var perPage = ControlsPerPage;
+            var effectiveThreshold = Math.Max(perPage + 1, bucketThreshold);
             var visited = new HashSet<VRCExpressionsMenu>();
             var pending = new Queue<VRCExpressionsMenu>();
             pending.Enqueue(root);
@@ -61,47 +55,37 @@ namespace Custom.NDMenuManager.Editor.Generators
             while (pending.Count > 0)
             {
                 var menu = pending.Dequeue();
-                // Shared sub-menus and reference cycles are split at most once.
                 if (menu == null || !visited.Add(menu)) continue;
 
-                // Split this page and every page that follows it, naming them Page 2, 3, ...
-                var chain = new List<VRCExpressionsMenu> { menu };
-                var page = menu;
-                var pageNum = 2;
+                var builtPages = new List<VRCExpressionsMenu> { menu };
 
-                while (page.controls != null && page.controls.Count > perPage)
+                if (menu.controls != null && menu.controls.Count > perPage)
                 {
-                    var nextPage = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
-                    nextPage.name = menu.name + " (Page " + pageNum++ + ")";
-                    nextPage.controls = new List<VRCExpressionsMenu.Control>();
-
-                    // Free the last slot for the next-page link and move the tail to the new page.
-                    while (page.controls.Count > perPage - 1)
+                    if (autoBucketLargeMenus && menu.controls.Count > effectiveThreshold)
                     {
-                        var last = page.controls.Count - 1;
-                        nextPage.controls.Insert(0, page.controls[last]);
-                        page.controls.RemoveAt(last);
+                        created += BucketMenu(menu, perPage, builtPages, onMenuCreated);
                     }
-
-                    page.controls.Add(MakeNextPageControl(nextPageText, nextPageIcon, nextPage));
-                    created++;
-
-                    chain.Add(nextPage);
-                    page = nextPage;
+                    else
+                    {
+                        created += ChainSplitMenu(menu, perPage, nextPageText, nextPageIcon, builtPages, onMenuCreated);
+                    }
                 }
 
-                // The pages we just built are part of this traversal already.
-                foreach (var built in chain) visited.Add(built);
-
-                // Queue every real sub-menu for its own pass; next-page links are already visited.
-                foreach (var built in chain)
+                for (int i = 0; i < builtPages.Count; i++)
                 {
+                    visited.Add(builtPages[i]);
+                }
+
+                for (int i = 0; i < builtPages.Count; i++)
+                {
+                    var built = builtPages[i];
                     if (built.controls == null) continue;
                     foreach (var control in built.controls)
                     {
                         if (control == null || control.subMenu == null) continue;
                         if (control.type != VRCExpressionsMenu.Control.ControlType.SubMenu) continue;
-                        pending.Enqueue(control.subMenu);
+                        if (!visited.Contains(control.subMenu))
+                            pending.Enqueue(control.subMenu);
                     }
                 }
             }
@@ -109,20 +93,92 @@ namespace Custom.NDMenuManager.Editor.Generators
             return created;
         }
 
-        private static VRCExpressionsMenu.Control MakeNextPageControl(string text, Texture2D icon,
-            VRCExpressionsMenu nextPage)
+        private static int ChainSplitMenu(
+            VRCExpressionsMenu menu,
+            int perPage,
+            string nextPageText,
+            Texture2D nextPageIcon,
+            List<VRCExpressionsMenu> builtPages,
+            Action<VRCExpressionsMenu> onMenuCreated)
+        {
+            int created = 0;
+            var page = menu;
+            var pageNum = 2;
+
+            while (page.controls != null && page.controls.Count > perPage)
+            {
+                var nextPage = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
+                nextPage.name = $"{menu.name} (Page {pageNum++})";
+                nextPage.controls = new List<VRCExpressionsMenu.Control>();
+                onMenuCreated?.Invoke(nextPage);
+
+                var moveCount = page.controls.Count - (perPage - 1);
+                nextPage.controls.AddRange(page.controls.GetRange(perPage - 1, moveCount));
+                page.controls.RemoveRange(perPage - 1, moveCount);
+
+                page.controls.Add(MakeSubMenuControl(
+                    string.IsNullOrEmpty(nextPageText) ? DefaultNextPageText : nextPageText,
+                    nextPageIcon,
+                    nextPage));
+
+                created++;
+                builtPages.Add(nextPage);
+                page = nextPage;
+            }
+
+            return created;
+        }
+
+        private static int BucketMenu(
+            VRCExpressionsMenu menu,
+            int perPage,
+            List<VRCExpressionsMenu> builtPages,
+            Action<VRCExpressionsMenu> onMenuCreated)
+        {
+            var allControls = new List<VRCExpressionsMenu.Control>(menu.controls);
+            menu.controls.Clear();
+
+            var buckets = new List<VRCExpressionsMenu.Control>();
+            int created = 0;
+            int pageIndex = 1;
+
+            for (int offset = 0; offset < allControls.Count; offset += perPage)
+            {
+                int count = Math.Min(perPage, allControls.Count - offset);
+                var pageMenu = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
+                pageMenu.name = $"{menu.name} ({DefaultPagePrefix}{pageIndex})";
+                pageMenu.controls = allControls.GetRange(offset, count);
+                onMenuCreated?.Invoke(pageMenu);
+                builtPages.Add(pageMenu);
+                created++;
+
+                buckets.Add(MakeSubMenuControl($"{DefaultPagePrefix}{pageIndex}", null, pageMenu));
+                pageIndex++;
+            }
+
+            menu.controls.AddRange(buckets);
+
+            // If there are still > perPage buckets (e.g. >64 controls -> 9+ buckets), group buckets
+            // recursively into a shallow tree (e.g. "Pages 1-8", "Pages 9-16", ...).
+            if (menu.controls.Count > perPage)
+            {
+                created += BucketMenu(menu, perPage, builtPages, onMenuCreated);
+            }
+
+            return created;
+        }
+
+        private static VRCExpressionsMenu.Control MakeSubMenuControl(string text, Texture2D icon, VRCExpressionsMenu subMenu)
         {
             return new VRCExpressionsMenu.Control
             {
-                name = string.IsNullOrEmpty(text) ? DefaultNextPageText : text,
+                name = text,
                 icon = icon,
                 type = VRCExpressionsMenu.Control.ControlType.SubMenu,
-                subMenu = nextPage,
-
-                // Keep every array non-null: a null subParameters makes some viewers throw.
+                subMenu = subMenu,
                 parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
-                subParameters = new VRCExpressionsMenu.Control.Parameter[0],
-                labels = new VRCExpressionsMenu.Control.Label[0]
+                subParameters = Array.Empty<VRCExpressionsMenu.Control.Parameter>(),
+                labels = Array.Empty<VRCExpressionsMenu.Control.Label>()
             };
         }
     }

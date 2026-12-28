@@ -2,13 +2,18 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using VRC.SDK3.Avatars.ScriptableObjects;
+using Custom.NDMenuManager.Editor.Core;
 using Custom.NDMenuManager.Runtime;
 
 namespace Custom.NDMenuManager.Editor.Generators
 {
     public static class MenuMerger
     {
-        public static void AddToggleControl(VRCExpressionsMenu menu, NDToggleItem toggle, bool insertAtTop = false)
+        public static void AddToggleControl(
+            VRCExpressionsMenu menu,
+            NDToggleItem toggle,
+            bool insertAtTop = false,
+            MenuOrderContext orderContext = null)
         {
             if (menu == null || toggle == null) return;
             string paramName = string.IsNullOrEmpty(toggle.ParameterName) ? toggle.MenuName : toggle.ParameterName;
@@ -19,37 +24,23 @@ namespace Custom.NDMenuManager.Editor.Generators
                 icon = toggle.Icon,
                 type = VRCExpressionsMenu.Control.ControlType.Toggle,
                 parameter = new VRCExpressionsMenu.Control.Parameter { name = paramName },
-                value = toggle.UseIntParameter ? toggle.ParameterValue : 1f
+                value = toggle.UseIntParameter ? toggle.ParameterValue : 1f,
+                subParameters = Array.Empty<VRCExpressionsMenu.Control.Parameter>(),
+                labels = Array.Empty<VRCExpressionsMenu.Control.Label>()
             };
 
-            MenuOrdering.Note(control, toggle, toggle.OrderIndex);
+            NoteOrder(control, toggle, toggle.OrderIndex, orderContext);
 
             if (insertAtTop || toggle.UseIntParameter)
-            {
                 InsertControlAtTopOfMenu(menu, control);
-            }
             else
-            {
                 AddControlToMenu(menu, control);
-            }
         }
 
-        private static void InsertControlAtTopOfMenu(VRCExpressionsMenu menu, VRCExpressionsMenu.Control control)
-        {
-            if (menu.controls == null)
-            {
-                menu.controls = new List<VRCExpressionsMenu.Control>();
-            }
-
-            if (menu.controls.Count >= MenuPager.ControlsPerPage)
-            {
-                Debug.LogWarning($"[NDMenuManager] Menu '{menu.name}' goes over {MenuPager.ControlsPerPage} controls with '{control.name}'; the overflow will be split into extra pages automatically at build time.");
-            }
-
-            menu.controls.Insert(0, control);
-        }
-
-        public static void AddRadialPuppetControl(VRCExpressionsMenu menu, NDRadialPuppet puppet)
+        public static void AddRadialPuppetControl(
+            VRCExpressionsMenu menu,
+            NDRadialPuppet puppet,
+            MenuOrderContext orderContext = null)
         {
             if (menu == null || puppet == null) return;
             string paramName = string.IsNullOrEmpty(puppet.ParameterName) ? puppet.MenuName : puppet.ParameterName;
@@ -59,36 +50,61 @@ namespace Custom.NDMenuManager.Editor.Generators
                 name = puppet.MenuName,
                 icon = puppet.Icon,
                 type = VRCExpressionsMenu.Control.ControlType.RadialPuppet,
-                subParameters = new VRCExpressionsMenu.Control.Parameter[]
+                parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
+                subParameters = new[]
                 {
                     new VRCExpressionsMenu.Control.Parameter { name = paramName }
-                }
+                },
+                labels = Array.Empty<VRCExpressionsMenu.Control.Label>()
             };
 
-            MenuOrdering.Note(control, puppet, puppet.OrderIndex);
+            NoteOrder(control, puppet, puppet.OrderIndex, orderContext);
             AddControlToMenu(menu, control);
         }
 
-        public static void AddToggleGroupControl(VRCExpressionsMenu parentMenu, NDToggleGroup group)
+        public static void AddToggleGroupControl(
+            VRCExpressionsMenu parentMenu,
+            NDToggleGroup group,
+            MenuOrderContext orderContext = null,
+            Action<VRCExpressionsMenu> onMenuCreated = null)
         {
             if (parentMenu == null || group == null) return;
             string paramName = string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName;
 
-            // Create a sub-menu for the outfit options
             var groupSubMenu = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
             groupSubMenu.name = $"SubMenu_{group.MenuName}";
             groupSubMenu.controls = new List<VRCExpressionsMenu.Control>();
+            onMenuCreated?.Invoke(groupSubMenu);
 
-            for (int i = 0; i < group.options.Count; i++)
+            if (group.AllowAllOff)
+            {
+                AddControlToMenu(groupSubMenu, new VRCExpressionsMenu.Control
+                {
+                    name = "Off",
+                    icon = null,
+                    type = VRCExpressionsMenu.Control.ControlType.Toggle,
+                    parameter = new VRCExpressionsMenu.Control.Parameter { name = paramName },
+                    value = 0f,
+                    subParameters = Array.Empty<VRCExpressionsMenu.Control.Parameter>(),
+                    labels = Array.Empty<VRCExpressionsMenu.Control.Label>()
+                });
+            }
+
+            int maxOptions = group.options != null ? Mathf.Min(group.options.Count, AvatarParameterPolicy.MaxIntOptionCount) : 0;
+            for (int i = 0; i < maxOptions; i++)
             {
                 var opt = group.options[i];
+                if (opt == null) continue;
+                int val = group.AllowAllOff ? i + 1 : i;
                 var optControl = new VRCExpressionsMenu.Control
                 {
-                    name = opt.optionName,
+                    name = string.IsNullOrEmpty(opt.optionName) ? $"Option {i + 1}" : opt.optionName,
                     icon = opt.icon,
                     type = VRCExpressionsMenu.Control.ControlType.Toggle,
                     parameter = new VRCExpressionsMenu.Control.Parameter { name = paramName },
-                    value = i
+                    value = val,
+                    subParameters = Array.Empty<VRCExpressionsMenu.Control.Parameter>(),
+                    labels = Array.Empty<VRCExpressionsMenu.Control.Label>()
                 };
                 AddControlToMenu(groupSubMenu, optControl);
             }
@@ -98,24 +114,34 @@ namespace Custom.NDMenuManager.Editor.Generators
                 name = group.MenuName,
                 icon = group.Icon,
                 type = VRCExpressionsMenu.Control.ControlType.SubMenu,
-                subMenu = groupSubMenu
+                subMenu = groupSubMenu,
+                parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
+                subParameters = Array.Empty<VRCExpressionsMenu.Control.Parameter>(),
+                labels = Array.Empty<VRCExpressionsMenu.Control.Label>()
             };
 
-            MenuOrdering.Note(subMenuControl, group, group.OrderIndex);
+            NoteOrder(subMenuControl, group, group.OrderIndex, orderContext);
             AddControlToMenu(parentMenu, subMenuControl);
+        }
+
+        private static void NoteOrder(VRCExpressionsMenu.Control control, Component source, int orderIndex, MenuOrderContext orderContext)
+        {
+            if (orderContext != null) orderContext.Note(control, source, orderIndex);
+            else MenuOrdering.Note(control, source, orderIndex);
+        }
+
+        private static void InsertControlAtTopOfMenu(VRCExpressionsMenu menu, VRCExpressionsMenu.Control control)
+        {
+            if (menu.controls == null)
+                menu.controls = new List<VRCExpressionsMenu.Control>();
+
+            menu.controls.Insert(0, control);
         }
 
         private static void AddControlToMenu(VRCExpressionsMenu menu, VRCExpressionsMenu.Control control)
         {
             if (menu.controls == null)
-            {
                 menu.controls = new List<VRCExpressionsMenu.Control>();
-            }
-
-            if (menu.controls.Count >= MenuPager.ControlsPerPage)
-            {
-                Debug.LogWarning($"[NDMenuManager] Menu '{menu.name}' goes over {MenuPager.ControlsPerPage} controls with '{control.name}'; the overflow will be split into extra pages automatically at build time.");
-            }
 
             menu.controls.Add(control);
         }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using UnityEngine;
@@ -6,25 +7,15 @@ using VRC.SDK3.Avatars.ScriptableObjects;
 namespace Custom.NDMenuManager.Editor.Generators
 {
     /// <summary>
-    /// Creates — or reuses — the sub-menu that an NDSubMenu component turns into.
-    ///
-    /// Several NDSubMenu components sharing a name under the same parent are meant to be one folder:
-    /// that is how a wardrobe assembled from a dozen prefabs ends up with a single "Wardrobe" entry
-    /// instead of one entry per prefab. Reuse is decided on a normalised name, because menu names in
-    /// the wild carry Unity rich-text tags and stray whitespace (VRCFury matches names the same way).
-    ///
-    /// Reuse is always scoped to the parent, so two different folders may both be called "Suit" as
-    /// long as they live under different parents.
+    /// Creates or reuses sub-menu folders with normalized name and multi-segment path matching.
+    /// Duplicate folders under the same parent (e.g. "Outfits/Hair", "outfits//hair/", "Outfits\\Hair")
+    /// merge into a single VRCExpressionsMenu node using first-seen display casing.
     /// </summary>
     public static class MenuFolders
     {
         private static readonly Regex RichText = new Regex("<.*?>", RegexOptions.Compiled);
         private static readonly Regex Spaces = new Regex(@"\s+", RegexOptions.Compiled);
 
-        /// <summary>
-        /// Lower-cases a menu name, drops Unity rich-text tags and collapses whitespace, so
-        /// "&lt;size=20&gt;Wardrobe" and "wardrobe" are recognised as the same folder.
-        /// </summary>
         public static string Normalize(string name)
         {
             if (string.IsNullOrEmpty(name)) return "";
@@ -36,9 +27,23 @@ namespace Custom.NDMenuManager.Editor.Generators
         }
 
         /// <summary>
-        /// Returns the existing sub-menu with this name under this parent, or null. Unnamed folders
-        /// never match: several of them are almost always meant to stay separate.
+        /// Splits a folder path like "Outfits\\Hair//Casual/" into trimmed non-empty segments.
         /// </summary>
+        public static string[] SplitPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return Array.Empty<string>();
+
+            var unified = path.Replace('\\', '/');
+            var raw = unified.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            var segments = new List<string>(raw.Length);
+            for (int i = 0; i < raw.Length; i++)
+            {
+                var seg = raw[i].Trim();
+                if (seg.Length > 0) segments.Add(seg);
+            }
+            return segments.ToArray();
+        }
+
         public static VRCExpressionsMenu Find(VRCExpressionsMenu parentMenu, string name)
         {
             if (parentMenu == null || parentMenu.controls == null) return null;
@@ -56,13 +61,15 @@ namespace Custom.NDMenuManager.Editor.Generators
             return null;
         }
 
-        /// <summary>
-        /// Gets the sub-menu for this name under this parent, creating and attaching it the first
-        /// time. <paramref name="reused"/> reports which of the two happened; a folder that is being
-        /// created is also registered with its sort key.
-        /// </summary>
-        public static VRCExpressionsMenu GetOrCreate(VRCExpressionsMenu parentMenu, string name,
-            Texture2D icon, int orderIndex, Component source, out bool reused)
+        public static VRCExpressionsMenu GetOrCreate(
+            VRCExpressionsMenu parentMenu,
+            string name,
+            Texture2D icon,
+            int orderIndex,
+            Component source,
+            out bool reused,
+            MenuOrderContext orderContext = null,
+            Action<VRCExpressionsMenu> onMenuCreated = null)
         {
             reused = false;
             if (parentMenu == null) return null;
@@ -79,27 +86,61 @@ namespace Custom.NDMenuManager.Editor.Generators
                 parentMenu.controls = new List<VRCExpressionsMenu.Control>();
             }
 
+            var displayName = string.IsNullOrEmpty(name) ? "" : name.Trim();
             var subMenu = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
-            subMenu.name = "SubMenu_" + name;
+            subMenu.name = "SubMenu_" + displayName;
             subMenu.controls = new List<VRCExpressionsMenu.Control>();
+            onMenuCreated?.Invoke(subMenu);
 
             var control = new VRCExpressionsMenu.Control
             {
-                name = name,
+                name = displayName,
                 icon = icon,
                 type = VRCExpressionsMenu.Control.ControlType.SubMenu,
                 subMenu = subMenu,
-
-                // Keep every array non-null: a null subParameters makes some viewers throw.
                 parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
-                subParameters = new VRCExpressionsMenu.Control.Parameter[0],
-                labels = new VRCExpressionsMenu.Control.Label[0]
+                subParameters = Array.Empty<VRCExpressionsMenu.Control.Parameter>(),
+                labels = Array.Empty<VRCExpressionsMenu.Control.Label>()
             };
 
             parentMenu.controls.Add(control);
-            MenuOrdering.Note(control, source, orderIndex);
+            if (orderContext != null) orderContext.Note(control, source, orderIndex);
+            else MenuOrdering.Note(control, source, orderIndex);
 
             return subMenu;
+        }
+
+        /// <summary>
+        /// Walks or creates a multi-segment slash/backslash folder path, merging duplicates
+        /// case-insensitively at every segment while preserving first-seen display casing.
+        /// </summary>
+        public static VRCExpressionsMenu GetOrCreatePath(
+            VRCExpressionsMenu rootMenu,
+            string folderPath,
+            Texture2D leafIcon,
+            int orderIndex,
+            Component source,
+            out int reusedCount,
+            MenuOrderContext orderContext = null,
+            Action<VRCExpressionsMenu> onMenuCreated = null)
+        {
+            reusedCount = 0;
+            if (rootMenu == null) return null;
+
+            var segments = SplitPath(folderPath);
+            if (segments.Length == 0) return rootMenu;
+
+            var current = rootMenu;
+            for (int i = 0; i < segments.Length; i++)
+            {
+                bool isLeaf = (i == segments.Length - 1);
+                var icon = isLeaf ? leafIcon : null;
+                var segOrder = isLeaf ? orderIndex : 0;
+                current = GetOrCreate(current, segments[i], icon, segOrder, source, out bool reused, orderContext, onMenuCreated);
+                if (reused) reusedCount++;
+            }
+
+            return current;
         }
     }
 }

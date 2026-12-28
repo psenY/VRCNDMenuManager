@@ -24,4 +24,11 @@ namespace Custom.NDMenuManager.Runtime
         Synced,
         LocalOnly
     }
+
+    public enum WriteDefaultsMode
+    {
+        Auto = 0,
+        ForceOn = 1,
+        ForceOff = 2
+    }
 }

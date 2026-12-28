@@ -1,34 +1,28 @@
 using System.Collections.Generic;
+using System.Text;
 using VRC.SDK3.Avatars.ScriptableObjects;
 
 namespace Custom.NDMenuManager.Editor.Generators
 {
-    /// <summary>
-    /// Renders a short summary of the menu that is about to be built.
-    ///
-    /// Everything this plugin generates happens inside a build pass, so the only way to see the
-    /// result used to be running ManualProcessAvatar by hand. Logging the finished tree means the
-    /// answer ("what does my top level actually contain, and how did the pages end up") is one
-    /// Editor.log read away, and it is the same summary every time.
-    ///
-    /// The walk is cycle-safe and only reports each menu once.
-    /// </summary>
     public static class MenuReporter
     {
-        private const int MaxDepth = 8;
+        private const int MaxDepth = 12;
 
-        public static string BuildReport(VRCExpressionsMenu root,
-            VRCExpressionParameters parameters = null, int maxLines = 60)
+        public static string BuildReport(
+            VRCExpressionsMenu root,
+            VRCExpressionParameters parameters = null,
+            int maxLines = 60)
         {
             if (root == null) return "[NDMenuManager] Built menu: (none)";
 
             var visited = new HashSet<VRCExpressionsMenu>();
             var lines = new List<string>();
-            var omitted = 0;
-            var menus = 0;
-            var controls = 0;
+            int omitted = 0;
+            int menus = 0;
+            int controls = 0;
+            int maxObservedDepth = 0;
 
-            Walk(root, 0, visited, lines, maxLines, ref omitted, ref menus, ref controls);
+            Walk(root, 0, visited, lines, maxLines, ref omitted, ref menus, ref controls, ref maxObservedDepth);
 
             var topLevel = new List<string>();
             if (root.controls != null)
@@ -39,11 +33,12 @@ namespace Custom.NDMenuManager.Editor.Generators
                 }
             }
 
-            var sb = new System.Text.StringBuilder();
+            var sb = new StringBuilder();
             sb.Append("[NDMenuManager] Built menu: ")
                 .Append(topLevel.Count).Append(" top-level entries, ")
                 .Append(menus).Append(" menus, ")
-                .Append(controls).Append(" controls")
+                .Append(controls).Append(" controls, maxDepth=")
+                .Append(maxObservedDepth)
                 .AppendLine();
             sb.Append("[NDMenuManager]   top-level: ").Append(string.Join(", ", topLevel)).AppendLine();
 
@@ -59,11 +54,20 @@ namespace Custom.NDMenuManager.Editor.Generators
             return sb.ToString().TrimEnd();
         }
 
-        private static void Walk(VRCExpressionsMenu menu, int depth, HashSet<VRCExpressionsMenu> visited,
-            List<string> lines, int maxLines, ref int omitted, ref int menus, ref int controls)
+        private static void Walk(
+            VRCExpressionsMenu menu,
+            int depth,
+            HashSet<VRCExpressionsMenu> visited,
+            List<string> lines,
+            int maxLines,
+            ref int omitted,
+            ref int menus,
+            ref int controls,
+            ref int maxObservedDepth)
         {
             if (menu == null || depth > MaxDepth || !visited.Add(menu)) return;
 
+            if (depth > maxObservedDepth) maxObservedDepth = depth;
             var count = menu.controls == null ? 0 : menu.controls.Count;
             menus++;
             controls += count;
@@ -83,7 +87,7 @@ namespace Custom.NDMenuManager.Editor.Generators
             {
                 if (control == null) continue;
                 if (control.type != VRCExpressionsMenu.Control.ControlType.SubMenu) continue;
-                Walk(control.subMenu, depth + 1, visited, lines, maxLines, ref omitted, ref menus, ref controls);
+                Walk(control.subMenu, depth + 1, visited, lines, maxLines, ref omitted, ref menus, ref controls, ref maxObservedDepth);
             }
         }
     }

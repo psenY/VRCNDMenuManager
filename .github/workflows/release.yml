@@ -1,4 +1,4 @@
-﻿name: Build and Publish Release
+name: Build and Publish Release
 
 on:
   push:
@@ -19,19 +19,46 @@ jobs:
       - name: Extract Tag Info
         id: tag_info
         run: |
-          TAG_NAME="${GITHUB_REF_NAME}"
-          VERSION="${TAG_NAME#v}"
-          echo "tag=${TAG_NAME}" >> $GITHUB_OUTPUT
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          if [ -n "${GITHUB_REF_NAME}" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            VERSION="${TAG_NAME#v}"
+          else
+            VERSION="$(python3 -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
+            TAG_NAME="v${VERSION}"
+          fi
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate package.json & Meta Files
+        run: |
+          python3 - << 'PY'
+          import json, os, sys
+          with open("package.json", "rb") as f:
+              raw = f.read()
+          if raw.startswith(b"\xef\xbb\xbf"):
+              sys.exit("package.json must not have a UTF-8 BOM")
+          pkg = json.loads(raw.decode("utf-8"))
+          assert pkg.get("name") == "pseny7.vrc.nd-menu-manager", f"Unexpected name: {pkg.get('name')}"
+          assert pkg.get("license") == "GPL-3.0", f"Unexpected license: {pkg.get('license')}"
+          assert "vpmDependencies" in pkg, "Missing vpmDependencies"
+          expected = "${{ steps.tag_info.outputs.version }}"
+          if pkg.get("version") != expected:
+              sys.exit(f"package.json version ({pkg.get('version')}) does not match tag version ({expected})")
+          print("Validated package.json:", pkg["name"], pkg["version"])
+          PY
 
       - name: Create Package Zip
         run: |
           zip -r "pseny7.vrc.nd-menu-manager-${{ steps.tag_info.outputs.version }}.zip" \
             package.json \
+            package.json.meta \
             README.md \
+            README.md.meta \
             LICENSE \
             Runtime \
+            Runtime.meta \
             Editor \
+            Editor.meta \
             -x "*.git*" "*.DS_Store*"
 
       - name: Publish Release to GitHub

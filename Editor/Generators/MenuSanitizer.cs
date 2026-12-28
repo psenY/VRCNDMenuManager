@@ -1,28 +1,43 @@
+using System;
 using System.Collections.Generic;
-using UnityEngine;
 using VRC.SDK3.Avatars.ScriptableObjects;
+using Custom.NDMenuManager.Editor.Core;
 
 namespace Custom.NDMenuManager.Editor.Generators
 {
     /// <summary>
-    /// Repairs structurally invalid menu controls before the avatar is built.
-    ///
-    /// Unity serialisation, hand-edited assets and other plugins can all leave a control in a state
-    /// that the VRChat client and common tooling (GestureManager, av3emulator) do not tolerate.
-    /// VRCFury performs the same repairs in FinalizeMenuService before shipping a menu; we do them
-    /// at the end of NDMenuBuildPass for the same reason.
-    ///
-    /// This is deliberately limited to structural repairs: it never changes what a control is
-    /// supposed to do, only fills in or clears fields the SDK cannot represent.
+    /// Repairs structurally invalid menu controls before the avatar is built:
+    /// - Removes null control entries.
+    /// - Fixes out-of-range ControlType enum values to Button.
+    /// - Ensures parameter, subParameters, and labels are non-null (and clears null subParameters).
+    /// - Clears subMenu references on non-SubMenu controls.
+    /// - Optionally scrubs orphaned parameter/subParameter names absent from VRCExpressionParameters
+    ///   (matching Modular Avatar's FixupExpressionsMenuPass; predefined VRChat SDK params are kept).
     /// </summary>
     public static class MenuSanitizer
     {
-        /// <summary>
-        /// Repairs every control in the menu tree. Returns the number of repairs applied.
-        /// </summary>
         public static int SanitizeAll(VRCExpressionsMenu root)
         {
+            return SanitizeAll(root, null, false);
+        }
+
+        public static int SanitizeAll(
+            VRCExpressionsMenu root,
+            VRCExpressionParameters parameters,
+            bool scrubOrphanedParameters)
+        {
             if (root == null) return 0;
+
+            HashSet<string> declared = null;
+            if (scrubOrphanedParameters && parameters != null && parameters.parameters != null)
+            {
+                declared = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var p in parameters.parameters)
+                {
+                    if (p != null && !string.IsNullOrEmpty(p.name))
+                        declared.Add(p.name);
+                }
+            }
 
             var visited = new HashSet<VRCExpressionsMenu>();
             var pending = new Queue<VRCExpressionsMenu>();
@@ -38,13 +53,22 @@ namespace Custom.NDMenuManager.Editor.Generators
                 if (menu.controls == null)
                 {
                     menu.controls = new List<VRCExpressionsMenu.Control>();
+                    repaired++;
                     continue;
+                }
+
+                for (int i = menu.controls.Count - 1; i >= 0; i--)
+                {
+                    if (menu.controls[i] == null)
+                    {
+                        menu.controls.RemoveAt(i);
+                        repaired++;
+                    }
                 }
 
                 foreach (var control in menu.controls)
                 {
-                    if (control == null) continue;
-                    repaired += Repair(control);
+                    repaired += Repair(control, declared);
 
                     if (control.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
                     {
@@ -52,9 +76,6 @@ namespace Custom.NDMenuManager.Editor.Generators
                     }
                     else if (control.subMenu != null)
                     {
-                        // A control that is not a sub-menu must not carry a menu reference: it would
-                        // pull the whole menu asset into the build as an unused dependency and
-                        // confuse viewers.
                         control.subMenu = null;
                         repaired++;
                     }
@@ -64,14 +85,11 @@ namespace Custom.NDMenuManager.Editor.Generators
             return repaired;
         }
 
-        /// <summary>Repairs one control; returns how many fields were fixed.</summary>
-        private static int Repair(VRCExpressionsMenu.Control control)
+        private static int Repair(VRCExpressionsMenu.Control control, HashSet<string> declared)
         {
             var repaired = 0;
 
-            // An out-of-range enum shows as "Button" in the editor but does nothing in game, and
-            // makes av3emulator throw while it is read.
-            if (!System.Enum.IsDefined(typeof(VRCExpressionsMenu.Control.ControlType), control.type))
+            if (!Enum.IsDefined(typeof(VRCExpressionsMenu.Control.ControlType), control.type))
             {
                 control.type = VRCExpressionsMenu.Control.ControlType.Button;
                 repaired++;
@@ -82,16 +100,45 @@ namespace Custom.NDMenuManager.Editor.Generators
                 control.parameter = new VRCExpressionsMenu.Control.Parameter { name = "" };
                 repaired++;
             }
+            else if (declared != null &&
+                     control.type != VRCExpressionsMenu.Control.ControlType.SubMenu &&
+                     !string.IsNullOrEmpty(control.parameter.name) &&
+                     !AvatarParameterPolicy.IsPredefinedSdkParameter(control.parameter.name) &&
+                     !declared.Contains(control.parameter.name))
+            {
+                control.parameter.name = "";
+                repaired++;
+            }
 
             if (control.subParameters == null)
             {
-                control.subParameters = new VRCExpressionsMenu.Control.Parameter[0];
+                control.subParameters = Array.Empty<VRCExpressionsMenu.Control.Parameter>();
                 repaired++;
+            }
+            else
+            {
+                for (int i = 0; i < control.subParameters.Length; i++)
+                {
+                    var sp = control.subParameters[i];
+                    if (sp == null)
+                    {
+                        control.subParameters[i] = new VRCExpressionsMenu.Control.Parameter { name = "" };
+                        repaired++;
+                    }
+                    else if (declared != null &&
+                             !string.IsNullOrEmpty(sp.name) &&
+                             !AvatarParameterPolicy.IsPredefinedSdkParameter(sp.name) &&
+                             !declared.Contains(sp.name))
+                    {
+                        sp.name = "";
+                        repaired++;
+                    }
+                }
             }
 
             if (control.labels == null)
             {
-                control.labels = new VRCExpressionsMenu.Control.Label[0];
+                control.labels = Array.Empty<VRCExpressionsMenu.Control.Label>();
                 repaired++;
             }
 

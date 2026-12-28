@@ -2,56 +2,45 @@ using System;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using Custom.NDMenuManager.Editor.Core;
 using Object = UnityEngine.Object;
 
 namespace Custom.NDMenuManager.Editor.Generators
 {
+    /// <summary>
+    /// Isolated 3D thumbnail renderer using PreviewRenderUtility.
+    /// Guarantees zero ProjectSettings/TagManager.asset pollution and zero leaked GPU/scene objects
+    /// (PreviewRenderUtility, RenderTexture, Texture2D, cloned GameObject).
+    /// </summary>
     public static class ThumbnailGenerator
     {
-        private const int ThumbnailResolution = 256;
-        private const string ThumbnailLayerName = "ND_Thumbnail";
-        private const float CameraFov = 40.0f;
-        private const int StartingUserLayer = 8;
-        private const int MaxLayers = 32;
+        private const int DefaultResolution = 256;
+        private const float CameraFov = 36.0f;
 
         /// <summary>
-        /// Captures an isolated, studio-lit, auto-centered 3D thumbnail of ONLY the target object.
-        /// Body, face, and other clothing parts in the scene are completely excluded.
+        /// Captures an isolated, studio-lit, auto-framed thumbnail Texture2D of <paramref name="target"/>.
+        /// Caller owns the returned Texture2D and must destroy it with Object.DestroyImmediate when done.
         /// </summary>
-        public static Texture2D CaptureGameObjectThumbnail(GameObject target, int resolution = ThumbnailResolution)
+        public static Texture2D CaptureGameObjectThumbnail(GameObject target, int resolution = DefaultResolution)
         {
             if (target == null) return null;
+            resolution = Mathf.Clamp(resolution, 32, 1024);
 
-            EnsureThumbnailLayer();
-
-            int layerIndex = LayerMask.NameToLayer(ThumbnailLayerName);
-            if (layerIndex < 0) layerIndex = 0; // Fallback
-
-            RenderTexture rt = null;
-            GameObject camGo = null;
+            PreviewRenderUtility preview = null;
             GameObject clone = null;
-            GameObject keyLightGo = null;
-            GameObject fillLightGo = null;
+            RenderTexture rt = null;
             Texture2D texture = null;
+            RenderTexture prevActive = RenderTexture.active;
+            bool succeeded = false;
 
             try
             {
-                // 1. Create an isolated clone far away from the scene (isolated world space)
                 clone = Object.Instantiate(target);
+                clone.hideFlags = HideFlags.HideAndDontSave;
                 clone.name = "ND_Temp_ThumbnailClone";
-                clone.transform.position = new Vector3(0, -5000, 0);
+                clone.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
                 clone.SetActive(true);
 
-                // Enable all renderers on the isolated clone
-                foreach (var rend in clone.GetComponentsInChildren<Renderer>(true))
-                {
-                    rend.enabled = true;
-                }
-
-                // Assign isolated thumbnail layer exclusively to clone and all its children
-                RecursiveSetLayer(clone, layerIndex);
-
-                // 2. Calculate accurate bounds of ONLY this isolated target
                 var renderers = clone.GetComponentsInChildren<Renderer>(true);
                 if (renderers.Length == 0) return null;
 
@@ -59,6 +48,8 @@ namespace Custom.NDMenuManager.Editor.Generators
                 bool hasBounds = false;
                 foreach (var r in renderers)
                 {
+                    if (r == null) continue;
+                    r.enabled = true;
                     if (r is ParticleSystemRenderer) continue;
                     if (!hasBounds)
                     {
@@ -71,119 +62,160 @@ namespace Custom.NDMenuManager.Editor.Generators
                     }
                 }
 
-                if (!hasBounds || bounds.size.sqrMagnitude < 0.0001f)
+                if (!hasBounds || bounds.size.sqrMagnitude < 0.00001f)
                 {
                     bounds = new Bounds(clone.transform.position, Vector3.one * 0.2f);
                 }
 
-                // 3. Setup Camera that ONLY sees the isolated thumbnail layer
-                rt = RenderTexture.GetTemporary(resolution, resolution, 24, RenderTextureFormat.ARGB32);
-                camGo = new GameObject("ND_Temp_ThumbnailCamera");
-                var cam = camGo.AddComponent<Camera>();
-                cam.targetTexture = rt;
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0, 0, 0, 0); // 100% Alpha Transparent
-                cam.fieldOfView = CameraFov;
-                cam.cullingMask = (layerIndex > 0) ? (1 << layerIndex) : ~0;
-                cam.nearClipPlane = 0.01f;
-                cam.farClipPlane = 100f;
+                preview = new PreviewRenderUtility();
+                preview.cameraFieldOfView = CameraFov;
+                preview.camera.clearFlags = CameraClearFlags.SolidColor;
+                preview.camera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                preview.camera.nearClipPlane = 0.01f;
+                preview.camera.farClipPlane = 100f;
 
-                // 4. Setup 3-Point Studio Lighting
-                keyLightGo = new GameObject("ND_Temp_KeyLight");
-                var keyLight = keyLightGo.AddComponent<Light>();
-                keyLight.type = LightType.Directional;
-                keyLight.intensity = 1.4f;
-                keyLight.color = Color.white;
-                keyLightGo.transform.SetParent(camGo.transform, false);
-                keyLightGo.transform.localRotation = Quaternion.Euler(30f, 35f, 0f);
+                if (preview.lights != null && preview.lights.Length > 0 && preview.lights[0] != null)
+                {
+                    preview.lights[0].intensity = 1.4f;
+                    preview.lights[0].color = Color.white;
+                    preview.lights[0].transform.rotation = Quaternion.Euler(30f, 35f, 0f);
+                }
+                if (preview.lights != null && preview.lights.Length > 1 && preview.lights[1] != null)
+                {
+                    preview.lights[1].intensity = 0.7f;
+                    preview.lights[1].color = new Color(0.85f, 0.92f, 1f);
+                    preview.lights[1].transform.rotation = Quaternion.Euler(-20f, -140f, 0f);
+                }
 
-                fillLightGo = new GameObject("ND_Temp_FillLight");
-                var fillLight = fillLightGo.AddComponent<Light>();
-                fillLight.type = LightType.Directional;
-                fillLight.intensity = 0.7f;
-                fillLight.color = new Color(0.85f, 0.92f, 1f);
-                fillLightGo.transform.SetParent(camGo.transform, false);
-                fillLightGo.transform.localRotation = Quaternion.Euler(-20f, -140f, 0f);
+                preview.AddSingleGO(clone);
 
-                // 5. Initial Camera Positioning
                 Vector3 center = bounds.center;
                 float maxDim = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
                 if (maxDim <= 0.001f) maxDim = 0.2f;
 
-                float distance = (maxDim * 0.6f) / Mathf.Tan(CameraFov * 0.5f * Mathf.Deg2Rad);
-                float minSafeDistance = (maxDim / 2f) + cam.nearClipPlane + 0.02f;
-                distance = Mathf.Max(distance, minSafeDistance);
+                float halfFovRad = CameraFov * 0.5f * Mathf.Deg2Rad;
+                float distance = (maxDim * 0.65f) / Mathf.Tan(halfFovRad);
+                distance = Mathf.Max(distance, maxDim * 0.5f + preview.camera.nearClipPlane + 0.05f);
 
                 Vector3 viewDir = new Vector3(0.2f, 0.12f, 1f).normalized;
-                camGo.transform.position = center + viewDir * distance;
-                camGo.transform.LookAt(center);
+                preview.camera.transform.position = center + viewDir * distance;
+                preview.camera.transform.LookAt(center);
 
-                Physics.SyncTransforms();
+                rt = RenderTexture.GetTemporary(resolution, resolution, 24, RenderTextureFormat.ARGB32);
+                preview.camera.targetTexture = rt;
+                preview.camera.Render();
 
-                // Pass 1: Initial Render
-                cam.Render();
-
-                var prevActive = RenderTexture.active;
                 RenderTexture.active = rt;
                 texture = new Texture2D(resolution, resolution, TextureFormat.ARGB32, false);
                 texture.ReadPixels(new Rect(0, 0, resolution, resolution), 0, 0);
                 texture.Apply();
 
-                // Pass 2: Auto-Framing & Zoom to 85% content fill
+                // Second pass: tighten framing around visible pixels
                 Rect contentRect = CalculateVisiblePixelsRect(texture);
-                if (contentRect.width > 0 && contentRect.height > 0)
+                if (contentRect.width > 0f && contentRect.height > 0f)
                 {
-                    Vector2 currentCenter = contentRect.center;
-                    Vector2 centerOffset = currentCenter - new Vector2(0.5f, 0.5f);
-                    float contentMaxDim = Mathf.Max(contentRect.width, contentRect.height);
-                    float targetFill = 0.82f;
+                    Vector2 offset = contentRect.center - new Vector2(0.5f, 0.5f);
+                    float contentMax = Mathf.Max(contentRect.width, contentRect.height);
+                    const float targetFill = 0.82f;
 
-                    if (contentMaxDim < targetFill * 0.8f || Mathf.Abs(centerOffset.x) > 0.08f || Mathf.Abs(centerOffset.y) > 0.08f)
+                    if (contentMax < targetFill * 0.8f || Mathf.Abs(offset.x) > 0.08f || Mathf.Abs(offset.y) > 0.08f)
                     {
-                        float visibleHeightAtDist = 2.0f * distance * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
-                        float visibleWidthAtDist = visibleHeightAtDist * cam.aspect;
+                        float visibleH = 2.0f * distance * Mathf.Tan(halfFovRad);
+                        float visibleW = visibleH * preview.camera.aspect;
+                        Vector3 moveOffset =
+                            preview.camera.transform.right * (offset.x * visibleW) +
+                            preview.camera.transform.up * (offset.y * visibleH);
+                        preview.camera.transform.position += moveOffset;
 
-                        Vector3 moveOffset = cam.transform.right * (centerOffset.x * visibleWidthAtDist) +
-                                             cam.transform.up * (centerOffset.y * visibleHeightAtDist);
-                        camGo.transform.position += moveOffset;
-
-                        float zoomFactor = contentMaxDim / targetFill;
-                        zoomFactor = Mathf.Max(zoomFactor, 0.1f);
-
-                        float newDistance = distance * zoomFactor;
-                        newDistance = Mathf.Max(newDistance, 0.1f);
-
-                        camGo.transform.position += cam.transform.forward * (distance - newDistance);
-                        cam.Render();
+                        float zoom = Mathf.Max(0.1f, contentMax / targetFill);
+                        float newDist = Mathf.Max(0.05f, distance * zoom);
+                        preview.camera.transform.position += preview.camera.transform.forward * (distance - newDist);
+                        preview.camera.Render();
 
                         texture.ReadPixels(new Rect(0, 0, resolution, resolution), 0, 0);
                         texture.Apply();
                     }
                 }
 
-                RenderTexture.active = prevActive;
+                succeeded = true;
                 return texture;
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[ND ThumbnailGenerator] Failed to capture thumbnail for {target.name}: {ex.Message}\n{ex.StackTrace}");
+                Debug.LogError($"[ND ThumbnailGenerator] Failed to capture thumbnail for '{target.name}': {ex.Message}");
                 return null;
             }
             finally
             {
+                RenderTexture.active = prevActive;
+                if (preview != null)
+                {
+                    if (preview.camera != null) preview.camera.targetTexture = null;
+                    preview.Cleanup();
+                }
                 if (rt != null) RenderTexture.ReleaseTemporary(rt);
-                if (camGo != null) Object.DestroyImmediate(camGo);
                 if (clone != null) Object.DestroyImmediate(clone);
+                if (!succeeded && texture != null) Object.DestroyImmediate(texture);
             }
         }
 
-        private static void RecursiveSetLayer(GameObject obj, int layerIndex)
+        /// <summary>
+        /// Saves a thumbnail PNG under Assets/NDMenuManager/Thumbnails/&lt;avatarName&gt;/ and optionally
+        /// destroys the temporary source Texture2D.
+        /// </summary>
+        public static Texture2D SaveThumbnailAsset(
+            Texture2D texture,
+            string avatarName,
+            string itemName,
+            bool destroySourceTexture = false)
         {
-            if (obj == null) return;
-            obj.layer = layerIndex;
-            for (int i = 0; i < obj.transform.childCount; i++)
+            if (texture == null) return null;
+
+            try
             {
-                RecursiveSetLayer(obj.transform.GetChild(i).gameObject, layerIndex);
+                string safeAvatar = MenuPersistence.SanitizeFileName(avatarName, "Avatar");
+                string safeItem = MenuPersistence.SanitizeFileName(itemName, "Item");
+
+                string baseRel = "Assets/NDMenuManager/Thumbnails";
+                string avatarRel = $"{baseRel}/{safeAvatar}";
+                string baseDisk = Path.GetFullPath(baseRel);
+                string avatarDisk = Path.GetFullPath(avatarRel);
+
+                // Defense-in-depth: ensure target directory stays inside base folder.
+                if (!avatarDisk.StartsWith(baseDisk + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(avatarDisk, baseDisk, StringComparison.OrdinalIgnoreCase))
+                {
+                    Debug.LogError($"[ND ThumbnailGenerator] Rejected unsafe thumbnail path for avatar '{avatarName}'.");
+                    return null;
+                }
+
+                if (!Directory.Exists(avatarDisk))
+                    Directory.CreateDirectory(avatarDisk);
+
+                string fileName = $"Icon_{safeItem}.png";
+                string diskPath = Path.Combine(avatarDisk, fileName);
+                string assetPath = $"{avatarRel}/{fileName}";
+
+                byte[] pngData = texture.EncodeToPNG();
+                File.WriteAllBytes(diskPath, pngData);
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+
+                if (AssetImporter.GetAtPath(assetPath) is TextureImporter importer)
+                {
+                    importer.textureType = TextureImporterType.Default;
+                    importer.alphaIsTransparency = true;
+                    importer.mipmapEnabled = false;
+                    importer.maxTextureSize = 256;
+                    importer.isReadable = false;
+                    importer.SaveAndReimport();
+                }
+
+                return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+            }
+            finally
+            {
+                if (destroySourceTexture)
+                    Object.DestroyImmediate(texture);
             }
         }
 
@@ -191,15 +223,16 @@ namespace Custom.NDMenuManager.Editor.Generators
         {
             int w = tex.width;
             int h = tex.height;
-            Color[] pixels = tex.GetPixels();
+            Color32[] pixels = tex.GetPixels32();
             int minX = w, maxX = 0, minY = h, maxY = 0;
             bool found = false;
 
             for (int y = 0; y < h; y++)
             {
+                int rowOffset = y * w;
                 for (int x = 0; x < w; x++)
                 {
-                    if (pixels[y * w + x].a > 0.02f)
+                    if (pixels[rowOffset + x].a > 5)
                     {
                         if (x < minX) minX = x;
                         if (x > maxX) maxX = x;
@@ -210,82 +243,13 @@ namespace Custom.NDMenuManager.Editor.Generators
                 }
             }
 
-            if (!found) return new Rect(0, 0, 0, 0);
+            if (!found) return Rect.zero;
 
-            float xNorm = (float)minX / w;
-            float yNorm = (float)minY / h;
-            float wNorm = (float)(maxX - minX + 1) / w;
-            float hNorm = (float)(maxY - minY + 1) / h;
-            return new Rect(xNorm, yNorm, wNorm, hNorm);
-        }
-
-        private static bool EnsureThumbnailLayer()
-        {
-            var assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/TagManager.asset");
-            if (assets == null || assets.Length == 0 || assets[0] == null) return false;
-
-            var so = new SerializedObject(assets[0]);
-            var layers = so.FindProperty("layers");
-            if (layers == null) return false;
-
-            // Check if already exists
-            for (int i = 0; i < MaxLayers; i++)
-            {
-                var elem = layers.GetArrayElementAtIndex(i);
-                if (elem != null && elem.stringValue == ThumbnailLayerName)
-                {
-                    return true;
-                }
-            }
-
-            // Allocate free layer
-            for (int i = MaxLayers - 1; i >= StartingUserLayer; i--)
-            {
-                var layer = layers.GetArrayElementAtIndex(i);
-                if (layer != null && string.IsNullOrEmpty(layer.stringValue))
-                {
-                    layer.stringValue = ThumbnailLayerName;
-                    so.ApplyModifiedPropertiesWithoutUndo();
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        public static Texture2D SaveThumbnailAsset(Texture2D texture, string avatarName, string itemName)
-        {
-            if (texture == null) return null;
-
-            // Save into Assets/NDMenuManager/Thumbnails for valid Unity AssetDatabase path resolution
-            string relFolder = "Assets/NDMenuManager/Thumbnails";
-            string diskFolder = Path.GetFullPath(relFolder);
-
-            if (!Directory.Exists(diskFolder))
-            {
-                Directory.CreateDirectory(diskFolder);
-            }
-
-            string safeName = itemName.Replace(" ", "_").Replace("/", "_").Replace("\\", "_").Replace(":", "_");
-            string diskFilePath = Path.Combine(diskFolder, $"Icon_{safeName}.png");
-            string assetPath = $"{relFolder}/Icon_{safeName}.png";
-
-            byte[] pngData = texture.EncodeToPNG();
-            File.WriteAllBytes(diskFilePath, pngData);
-            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-
-            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer != null)
-            {
-                importer.textureType = TextureImporterType.Default;
-                importer.alphaIsTransparency = true;
-                importer.mipmapEnabled = false;
-                importer.maxTextureSize = 256;
-                importer.isReadable = true;
-                importer.SaveAndReimport();
-            }
-
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+            return new Rect(
+                (float)minX / w,
+                (float)minY / h,
+                (float)(maxX - minX + 1) / w,
+                (float)(maxY - minY + 1) / h);
         }
     }
 }

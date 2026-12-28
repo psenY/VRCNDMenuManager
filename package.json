@@ -1,15 +1,17 @@
 {
   "name": "pseny7.vrc.nd-menu-manager",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "displayName": "psenY7 ND Menu Manager",
   "description": "A modern non-destructive VRChat Expressions Menu & Parameters manager and generator based on NDMF and UI Toolkit.",
   "unity": "2022.3",
+  "license": "GPL-3.0",
   "author": {
-    "name": "Antigravity Team"
+    "name": "psenY7",
+    "url": "https://github.com/psenY"
   },
-  "dependencies": {
-    "nadena.dev.ndmf": "^1.4.0",
-    "com.vrchat.avatars": "^3.5.0"
+  "vpmDependencies": {
+    "nadena.dev.ndmf": ">=1.4.0",
+    "com.vrchat.avatars": ">=3.5.0"
   },
   "keywords": [
     "vrchat",
@@ -17,5 +19,7 @@
     "ndmf",
     "menu",
     "non-destructive"
-  ]
+  ],
+  "url": "https://github.com/psenY/VRCNDMenuManager",
+  "documentationUrl": "https://github.com/psenY/VRCNDMenuManager#readme"
 }

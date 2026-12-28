@@ -25,14 +25,11 @@ namespace Custom.NDMenuManager.Editor.UI
             container.style.borderBottomLeftRadius = 4;
             container.style.borderBottomRightRadius = 4;
 
-            var objProp = property.FindPropertyRelative("targetObject");
-            var activeProp = property.FindPropertyRelative("activeWhenOn");
-
-            var objField = new PropertyField(objProp, "目标物体");
+            var objField = new PropertyField(property.FindPropertyRelative("targetObject"), "Target Object");
             objField.style.flexGrow = 1;
             container.Add(objField);
 
-            var activeToggle = new PropertyField(activeProp, "开启时显示");
+            var activeToggle = new PropertyField(property.FindPropertyRelative("activeWhenOn"), "Active When On");
             activeToggle.style.marginLeft = 10;
             container.Add(activeToggle);
 
@@ -43,20 +40,14 @@ namespace Custom.NDMenuManager.Editor.UI
         {
             EditorGUI.BeginProperty(position, label, property);
             float lineHeight = EditorGUIUtility.singleLineHeight;
-            float spacing = EditorGUIUtility.standardVerticalSpacing;
-
             var objProp = property.FindPropertyRelative("targetObject");
             var activeProp = property.FindPropertyRelative("activeWhenOn");
 
             float halfWidth = (position.width - 20) * 0.65f;
             float toggleWidth = (position.width - 20) * 0.35f;
 
-            var rObj = new Rect(position.x, position.y, halfWidth, lineHeight);
-            var rActive = new Rect(position.x + halfWidth + 10, position.y, toggleWidth, lineHeight);
-
-            EditorGUI.PropertyField(rObj, objProp, GUIContent.none);
-            EditorGUI.PropertyField(rActive, activeProp, new GUIContent("开启时显示"));
-
+            EditorGUI.PropertyField(new Rect(position.x, position.y, halfWidth, lineHeight), objProp, GUIContent.none);
+            EditorGUI.PropertyField(new Rect(position.x + halfWidth + 10, position.y, toggleWidth, lineHeight), activeProp, new GUIContent("Active"));
             EditorGUI.EndProperty();
         }
 
@@ -66,58 +57,72 @@ namespace Custom.NDMenuManager.Editor.UI
         }
     }
 
+    [CustomEditor(typeof(NDMenuRoot))]
+    public class NDMenuRootEditor : UnityEditor.Editor
+    {
+        public override VisualElement CreateInspectorGUI()
+        {
+            var root = new VisualElement();
+            var modeCard = NDToggleItemEditor.CreateSectionCard("Menu Build Settings");
+            modeCard.Add(new PropertyField(serializedObject.FindProperty("overrideOriginalMenu"), "Override Original Menu"));
+            modeCard.Add(new PropertyField(serializedObject.FindProperty("rootMenuPrefix"), "Root Menu Prefix"));
+            modeCard.Add(new PropertyField(serializedObject.FindProperty("writeDefaultsMode"), "Write Defaults Mode"));
+            modeCard.Add(new PropertyField(serializedObject.FindProperty("autoSplitLargeMenus"), "Auto-Split Large Menus (>8)"));
+            modeCard.Add(new PropertyField(serializedObject.FindProperty("autoBucketLargeMenus"), "Bucket Very Large Menus (>64)"));
+            modeCard.Add(new PropertyField(serializedObject.FindProperty("bucketThreshold"), "Bucket Threshold"));
+            root.Add(modeCard);
+
+            var itemsCard = NDToggleItemEditor.CreateSectionCard("Root Items (Optional)");
+            itemsCard.Add(new PropertyField(serializedObject.FindProperty("rootItems"), "Explicit Root Items"));
+            root.Add(itemsCard);
+            return root;
+        }
+    }
+
     [CustomEditor(typeof(NDToggleItem))]
     public class NDToggleItemEditor : UnityEditor.Editor
     {
         public override VisualElement CreateInspectorGUI()
         {
-            var root = new VisualElement();
-            root.style.paddingLeft = 4;
-            root.style.paddingRight = 4;
-            root.style.paddingTop = 4;
+            var root = new VisualElement { style = { paddingLeft = 4, paddingRight = 4, paddingTop = 4 } };
 
-            // 1. Menu Display Card
-            var displayCard = CreateSectionCard("菜单显示设置");
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "菜单显示名称"));
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "菜单图标 (3D 缩略图)"));
+            var displayCard = CreateSectionCard("Menu Display");
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "Menu Name"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "Icon"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("orderIndex"), "Order Index"));
             root.Add(displayCard);
 
-            // 2. Parameter Settings Card
-            var paramCard = CreateSectionCard("参数同步设置");
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("parameterName"), "参数名称 (Parameter)"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("defaultValue"), "默认开启状态"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("saved"), "跨地图保存状态 (Saved)"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("synced"), "网络同步其他玩家 (Synced)"));
+            var paramCard = CreateSectionCard("Parameter Settings");
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("parameterName"), "Parameter Name"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("defaultValue"), "Default On"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("saved"), "Saved"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("synced"), "Network Synced"));
             root.Add(paramCard);
 
-            // 3. Int Sync & Protection Card
-            var intCard = CreateSectionCard("互斥换装与防脱光设置");
+            var intCard = CreateSectionCard("Exclusive Int Packing");
             var useIntProp = serializedObject.FindProperty("useIntParameter");
-            var intToggle = new PropertyField(useIntProp, "启用互斥换装模式 (共享 Int 参数)");
+            var intToggle = new PropertyField(useIntProp, "Use Shared Int Parameter");
             intCard.Add(intToggle);
 
-            var valField = new PropertyField(serializedObject.FindProperty("parameterValue"), "当前套装编号 (1, 2, 3...)");
-            var allowAllOffField = new PropertyField(serializedObject.FindProperty("allowAllOff"), "允许全部脱下 (关闭则开启防脱光)");
-
+            var valField = new PropertyField(serializedObject.FindProperty("parameterValue"), "Slot Value (1..255)");
+            var allowAllOffField = new PropertyField(serializedObject.FindProperty("allowAllOff"), "Allow All Off");
             intCard.Add(valField);
             intCard.Add(allowAllOffField);
 
-            void UpdateIntCardVisibility()
+            void UpdateVisibility()
             {
-                var isInt = useIntProp.boolValue;
+                bool isInt = useIntProp.boolValue;
                 valField.style.display = isInt ? DisplayStyle.Flex : DisplayStyle.None;
                 allowAllOffField.style.display = isInt ? DisplayStyle.Flex : DisplayStyle.None;
             }
-            UpdateIntCardVisibility();
-            intToggle.RegisterValueChangeCallback(_ => UpdateIntCardVisibility());
-
+            UpdateVisibility();
+            intToggle.RegisterValueChangeCallback(_ => UpdateVisibility());
             root.Add(intCard);
 
-            // 4. Targets Card
-            var targetsCard = CreateSectionCard("控制目标 (物体 / 形态键 / 材质)");
-            targetsCard.Add(new PropertyField(serializedObject.FindProperty("objectTargets"), "物体开关控制 (GameObjects)"));
-            targetsCard.Add(new PropertyField(serializedObject.FindProperty("blendShapeTargets"), "形态键控制 (BlendShapes)"));
-            targetsCard.Add(new PropertyField(serializedObject.FindProperty("materialTargets"), "材质属性控制 (Materials)"));
+            var targetsCard = CreateSectionCard("Targets");
+            targetsCard.Add(new PropertyField(serializedObject.FindProperty("objectTargets"), "GameObjects"));
+            targetsCard.Add(new PropertyField(serializedObject.FindProperty("blendShapeTargets"), "BlendShapes"));
+            targetsCard.Add(new PropertyField(serializedObject.FindProperty("materialTargets"), "Material Properties"));
             root.Add(targetsCard);
 
             return root;
@@ -140,18 +145,18 @@ namespace Custom.NDMenuManager.Editor.UI
             card.style.borderRightWidth = 1;
             card.style.borderTopWidth = 1;
             card.style.borderBottomWidth = 1;
-            card.style.borderLeftColor = new StyleColor(new Color(0.25f, 0.28f, 0.4f, 0.5f));
-            card.style.borderRightColor = new StyleColor(new Color(0.25f, 0.28f, 0.4f, 0.5f));
-            card.style.borderTopColor = new StyleColor(new Color(0.25f, 0.28f, 0.4f, 0.5f));
-            card.style.borderBottomColor = new StyleColor(new Color(0.25f, 0.28f, 0.4f, 0.5f));
+            var borderColor = new StyleColor(new Color(0.25f, 0.28f, 0.4f, 0.5f));
+            card.style.borderLeftColor = borderColor;
+            card.style.borderRightColor = borderColor;
+            card.style.borderTopColor = borderColor;
+            card.style.borderBottomColor = borderColor;
 
             var header = new Label(title);
-            header.style.fontSize = 14;
+            header.style.fontSize = 13;
             header.style.unityFontStyleAndWeight = FontStyle.Bold;
             header.style.color = new StyleColor(new Color(0.9f, 0.92f, 1f));
             header.style.marginBottom = 6;
             card.Add(header);
-
             return card;
         }
     }
@@ -161,25 +166,24 @@ namespace Custom.NDMenuManager.Editor.UI
     {
         public override VisualElement CreateInspectorGUI()
         {
-            var root = new VisualElement();
-            root.style.paddingLeft = 4;
-            root.style.paddingRight = 4;
-            root.style.paddingTop = 4;
+            var root = new VisualElement { style = { paddingLeft = 4, paddingRight = 4, paddingTop = 4 } };
 
-            var displayCard = NDToggleItemEditor.CreateSectionCard("互斥组显示设置");
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "互斥组显示名称"));
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "组图标 (3D 缩略图)"));
+            var displayCard = NDToggleItemEditor.CreateSectionCard("Toggle Group Display");
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "Menu Name"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "Icon"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("orderIndex"), "Order Index"));
             root.Add(displayCard);
 
-            var paramCard = NDToggleItemEditor.CreateSectionCard("参数同步设置");
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("parameterName"), "参数名称 (Parameter)"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("defaultIndex"), "默认选项序号"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("saved"), "跨地图保存状态 (Saved)"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("synced"), "网络同步其他玩家 (Synced)"));
+            var paramCard = NDToggleItemEditor.CreateSectionCard("Parameter Settings");
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("parameterName"), "Parameter Name"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("defaultIndex"), "Default Index"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("allowAllOff"), "Allow All Off (0 = Off)"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("saved"), "Saved"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("synced"), "Network Synced"));
             root.Add(paramCard);
 
-            var optionsCard = NDToggleItemEditor.CreateSectionCard("互斥单选列表 (Options)");
-            optionsCard.Add(new PropertyField(serializedObject.FindProperty("options"), "选项列表"));
+            var optionsCard = NDToggleItemEditor.CreateSectionCard("Options");
+            optionsCard.Add(new PropertyField(serializedObject.FindProperty("options"), "Group Options"));
             root.Add(optionsCard);
 
             return root;
@@ -191,26 +195,24 @@ namespace Custom.NDMenuManager.Editor.UI
     {
         public override VisualElement CreateInspectorGUI()
         {
-            var root = new VisualElement();
-            root.style.paddingLeft = 4;
-            root.style.paddingRight = 4;
-            root.style.paddingTop = 4;
+            var root = new VisualElement { style = { paddingLeft = 4, paddingRight = 4, paddingTop = 4 } };
 
-            var displayCard = NDToggleItemEditor.CreateSectionCard("菜单显示设置");
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "滑条显示名称"));
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "滑条图标 (Icon)"));
+            var displayCard = NDToggleItemEditor.CreateSectionCard("Menu Display");
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "Menu Name"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "Icon"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("orderIndex"), "Order Index"));
             root.Add(displayCard);
 
-            var paramCard = NDToggleItemEditor.CreateSectionCard("参数设置");
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("parameterName"), "参数名称 (Parameter)"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("defaultValue"), "默认数值 (0.0 ~ 1.0)"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("saved"), "跨地图保存状态 (Saved)"));
-            paramCard.Add(new PropertyField(serializedObject.FindProperty("synced"), "网络同步其他玩家 (Synced)"));
+            var paramCard = NDToggleItemEditor.CreateSectionCard("Parameter Settings");
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("parameterName"), "Parameter Name"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("defaultValue"), "Default Value (0..1)"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("saved"), "Saved"));
+            paramCard.Add(new PropertyField(serializedObject.FindProperty("synced"), "Network Synced"));
             root.Add(paramCard);
 
-            var targetsCard = NDToggleItemEditor.CreateSectionCard("连续调节目标");
-            targetsCard.Add(new PropertyField(serializedObject.FindProperty("blendShapeTargets"), "形态键控制 (BlendShapes)"));
-            targetsCard.Add(new PropertyField(serializedObject.FindProperty("materialTargets"), "材质属性控制 (Materials)"));
+            var targetsCard = NDToggleItemEditor.CreateSectionCard("Puppet Targets");
+            targetsCard.Add(new PropertyField(serializedObject.FindProperty("blendShapeTargets"), "BlendShapes"));
+            targetsCard.Add(new PropertyField(serializedObject.FindProperty("materialTargets"), "Material Properties"));
             root.Add(targetsCard);
 
             return root;
@@ -222,14 +224,13 @@ namespace Custom.NDMenuManager.Editor.UI
     {
         public override VisualElement CreateInspectorGUI()
         {
-            var root = new VisualElement();
-            root.style.paddingLeft = 4;
-            root.style.paddingRight = 4;
-            root.style.paddingTop = 4;
+            var root = new VisualElement { style = { paddingLeft = 4, paddingRight = 4, paddingTop = 4 } };
 
-            var displayCard = NDToggleItemEditor.CreateSectionCard("子菜单文件夹设置");
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "文件夹显示名称"));
-            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "文件夹图标 (3D 缩略图)"));
+            var displayCard = NDToggleItemEditor.CreateSectionCard("SubMenu Folder");
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("menuName"), "Folder Name / Path"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("icon"), "Icon"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("orderIndex"), "Order Index"));
+            displayCard.Add(new PropertyField(serializedObject.FindProperty("explicitMenuItems"), "Explicit Child Items"));
             root.Add(displayCard);
 
             return root;
