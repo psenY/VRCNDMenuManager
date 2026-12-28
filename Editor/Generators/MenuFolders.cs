@@ -33,7 +33,10 @@ namespace Custom.NDMenuManager.Editor.Generators
         {
             if (string.IsNullOrWhiteSpace(path)) return Array.Empty<string>();
 
-            var unified = path.Replace('\\', '/');
+            // Strip rich-text tags before splitting on '/' so closing tags like </b> or </color>
+            // never split a single folder name into multiple path segments.
+            var withoutTags = RichText.Replace(path, "");
+            var unified = withoutTags.Replace('\\', '/');
             var raw = unified.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
             var segments = new List<string>(raw.Length);
             for (int i = 0; i < raw.Length; i++)

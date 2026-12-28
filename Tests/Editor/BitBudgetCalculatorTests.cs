@@ -38,7 +38,7 @@ namespace Custom.NDMenuManager.Tests.Editor
             {
                 new VRCExpressionParameters.Parameter { name = "IsLocal", valueType = VRCExpressionParameters.ValueType.Bool, networkSynced = true },
                 new VRCExpressionParameters.Parameter { name = "Hair_IsGrabbed", valueType = VRCExpressionParameters.ValueType.Bool, networkSynced = true },
-                new VRCExpressionParameters.Parameter { name = "BaseBool", valueType = VRCExpressionParameters.ValueType.Bool, networkSynced = true },
+                new VRCExpressionParameters.Parameter { name = "BaseBool", valueType = VRCExpressionParameters.ValueType.Bool, networkSynced = true, saved = false },
                 new VRCExpressionParameters.Parameter { name = "BaseLocal", valueType = VRCExpressionParameters.ValueType.Float, networkSynced = false }
             };
 
