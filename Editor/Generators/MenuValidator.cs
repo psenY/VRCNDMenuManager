@@ -214,7 +214,7 @@ namespace Custom.NDMenuManager.Editor.Generators
 
             foreach (var name in names)
             {
-                if (AvatarParameterPolicy.IsPredefinedSdkParameter(name) || declared.Contains(name)) continue;
+                if (AvatarParameterPolicy.IsExcludedFromBudget(name) || declared.Contains(name)) continue;
 
                 if (!missing.TryGetValue(name, out var where))
                 {

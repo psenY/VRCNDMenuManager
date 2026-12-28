@@ -105,7 +105,8 @@ namespace Custom.NDMenuManager.Tests.Editor
             Assert.Greater(created, 0);
             AssertAllPagesWithinLimit(root);
             Assert.AreEqual(70, CountLeafItems(root));
-            Assert.AreEqual("Page 1", root.controls[0].name);
+            Assert.AreEqual("Group 1", root.controls[0].name);
+            Assert.AreEqual("Page 1", root.controls[0].subMenu.controls[0].name);
         }
 
         [Test]

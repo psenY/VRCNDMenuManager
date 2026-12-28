@@ -103,7 +103,7 @@ namespace Custom.NDMenuManager.Editor.Generators
             else if (declared != null &&
                      control.type != VRCExpressionsMenu.Control.ControlType.SubMenu &&
                      !string.IsNullOrEmpty(control.parameter.name) &&
-                     !AvatarParameterPolicy.IsPredefinedSdkParameter(control.parameter.name) &&
+                     !AvatarParameterPolicy.IsExcludedFromBudget(control.parameter.name) &&
                      !declared.Contains(control.parameter.name))
             {
                 control.parameter.name = "";
@@ -127,7 +127,7 @@ namespace Custom.NDMenuManager.Editor.Generators
                     }
                     else if (declared != null &&
                              !string.IsNullOrEmpty(sp.name) &&
-                             !AvatarParameterPolicy.IsPredefinedSdkParameter(sp.name) &&
+                             !AvatarParameterPolicy.IsExcludedFromBudget(sp.name) &&
                              !declared.Contains(sp.name))
                     {
                         sp.name = "";

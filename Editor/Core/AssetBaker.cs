@@ -67,7 +67,7 @@ namespace Custom.NDMenuManager.Editor.Core
                     foreach (var obj in subObjects)
                     {
                         if (obj == null || AssetDatabase.Contains(obj)) continue;
-                        if (obj is AnimatorStateMachine || obj is AnimatorState || obj is BlendTree)
+                        if (obj is AnimatorStateMachine || obj is AnimatorState || obj is BlendTree || obj is StateMachineBehaviour)
                         {
                             AssetDatabase.AddObjectToAsset(obj, summary.FxController);
                         }

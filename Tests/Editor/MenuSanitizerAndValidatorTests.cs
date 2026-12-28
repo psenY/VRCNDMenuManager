@@ -83,6 +83,14 @@ namespace Custom.NDMenuManager.Tests.Editor
                 },
                 new VRCExpressionsMenu.Control
                 {
+                    name = "PbParam",
+                    type = VRCExpressionsMenu.Control.ControlType.Toggle,
+                    parameter = new VRCExpressionsMenu.Control.Parameter { name = "Hair_IsGrabbed" },
+                    subParameters = new VRCExpressionsMenu.Control.Parameter[0],
+                    labels = new VRCExpressionsMenu.Control.Label[0]
+                },
+                new VRCExpressionsMenu.Control
+                {
                     name = "Good",
                     type = VRCExpressionsMenu.Control.ControlType.Toggle,
                     parameter = new VRCExpressionsMenu.Control.Parameter { name = "ValidParam" },
@@ -95,7 +103,8 @@ namespace Custom.NDMenuManager.Tests.Editor
             Assert.AreEqual("", root.controls[0].parameter.name);
             Assert.AreEqual("", root.controls[0].subParameters[0].name);
             Assert.AreEqual("IsLocal", root.controls[1].parameter.name);
-            Assert.AreEqual("ValidParam", root.controls[2].parameter.name);
+            Assert.AreEqual("Hair_IsGrabbed", root.controls[2].parameter.name);
+            Assert.AreEqual("ValidParam", root.controls[3].parameter.name);
         }
 
         [Test]

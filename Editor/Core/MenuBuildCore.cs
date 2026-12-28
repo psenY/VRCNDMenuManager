@@ -258,7 +258,8 @@ namespace Custom.NDMenuManager.Editor.Core
                     AnimationGenerator.CreateToggleClips(avatarRoot.transform, toggle, out var offClip, out var onClip, NotifyAsset);
                     ControllerGenerator.AddToggleLayer(fxController, toggle, offClip, onClip, wd, NotifyAsset);
 
-                    string paramName = string.IsNullOrEmpty(toggle.ParameterName) ? toggle.MenuName : toggle.ParameterName;
+                    string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                        string.IsNullOrEmpty(toggle.ParameterName) ? toggle.MenuName : toggle.ParameterName, "Toggle");
                     ParameterMerger.Add(
                         expressionParameters,
                         paramName,
@@ -281,7 +282,8 @@ namespace Custom.NDMenuManager.Editor.Core
                     var optionClips = AnimationGenerator.CreateToggleGroupClips(avatarRoot.transform, group, NotifyAsset);
                     ControllerGenerator.AddToggleGroupLayer(fxController, group, optionClips, wd, NotifyAsset);
 
-                    string paramName = string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName;
+                    string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                        string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName, "Group");
                     int defaultVal = optionClips.Count > 0 ? Mathf.Clamp(group.DefaultIndex, 0, optionClips.Count - 1) : 0;
                     ParameterMerger.Add(
                         expressionParameters,
@@ -305,7 +307,8 @@ namespace Custom.NDMenuManager.Editor.Core
                     AnimationGenerator.CreateRadialPuppetClips(avatarRoot.transform, puppet, out var minClip, out var maxClip, NotifyAsset);
                     ControllerGenerator.AddRadialPuppetLayer(fxController, puppet, minClip, maxClip, wd, NotifyAsset);
 
-                    string paramName = string.IsNullOrEmpty(puppet.ParameterName) ? puppet.MenuName : puppet.ParameterName;
+                    string paramName = AvatarParameterPolicy.NormalizeParameterName(
+                        string.IsNullOrEmpty(puppet.ParameterName) ? puppet.MenuName : puppet.ParameterName, "Radial");
                     ParameterMerger.Add(
                         expressionParameters,
                         paramName,

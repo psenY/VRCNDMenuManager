@@ -30,6 +30,8 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Validate package.json & Meta Files
+        env:
+          EXPECTED_VERSION: ${{ steps.tag_info.outputs.version }}
         run: |
           python3 - << 'PY'
           import json, os, sys
@@ -38,12 +40,12 @@ jobs:
           if raw.startswith(b"\xef\xbb\xbf"):
               sys.exit("package.json must not have a UTF-8 BOM")
           pkg = json.loads(raw.decode("utf-8"))
-          assert pkg.get("name") == "pseny7.vrc.nd-menu-manager", f"Unexpected name: {pkg.get('name')}"
-          assert pkg.get("license") == "GPL-3.0", f"Unexpected license: {pkg.get('license')}"
+          assert pkg.get("name") == "pseny7.vrc.nd-menu-manager", "Unexpected name: " + str(pkg.get("name"))
+          assert pkg.get("license") == "GPL-3.0", "Unexpected license: " + str(pkg.get("license"))
           assert "vpmDependencies" in pkg, "Missing vpmDependencies"
-          expected = "${{ steps.tag_info.outputs.version }}"
+          expected = os.environ["EXPECTED_VERSION"]
           if pkg.get("version") != expected:
-              sys.exit(f"package.json version ({pkg.get('version')}) does not match tag version ({expected})")
+              sys.exit("package.json version ({0}) does not match tag version ({1})".format(pkg.get("version"), expected))
           print("Validated package.json:", pkg["name"], pkg["version"])
           PY
 

@@ -12,7 +12,7 @@ namespace Custom.NDMenuManager.Editor.UI
     /// Shared drawer helper for BlendShape target structs (read-only safe: never mutates
     /// SerializedProperty during CreatePropertyGUI construction).
     /// </summary>
-    internal abstract class BlendShapeTargetDrawerBase : PropertyDrawer
+    public abstract class BlendShapeTargetDrawerBase : PropertyDrawer
     {
         protected abstract string FirstValueField { get; }
         protected abstract string SecondValueField { get; }

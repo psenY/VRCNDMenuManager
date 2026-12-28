@@ -133,11 +133,13 @@ namespace Custom.NDMenuManager.Editor.Generators
             VRCExpressionsMenu menu,
             int perPage,
             List<VRCExpressionsMenu> builtPages,
-            Action<VRCExpressionsMenu> onMenuCreated)
+            Action<VRCExpressionsMenu> onMenuCreated,
+            int level = 0)
         {
             var allControls = new List<VRCExpressionsMenu.Control>(menu.controls);
             menu.controls.Clear();
 
+            var prefix = level == 0 ? DefaultPagePrefix : "Group ";
             var buckets = new List<VRCExpressionsMenu.Control>();
             int created = 0;
             int pageIndex = 1;
@@ -145,24 +147,25 @@ namespace Custom.NDMenuManager.Editor.Generators
             for (int offset = 0; offset < allControls.Count; offset += perPage)
             {
                 int count = Math.Min(perPage, allControls.Count - offset);
+                string label = $"{prefix}{pageIndex}";
                 var pageMenu = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
-                pageMenu.name = $"{menu.name} ({DefaultPagePrefix}{pageIndex})";
+                pageMenu.name = $"{menu.name} ({label})";
                 pageMenu.controls = allControls.GetRange(offset, count);
                 onMenuCreated?.Invoke(pageMenu);
                 builtPages.Add(pageMenu);
                 created++;
 
-                buckets.Add(MakeSubMenuControl($"{DefaultPagePrefix}{pageIndex}", null, pageMenu));
+                buckets.Add(MakeSubMenuControl(label, null, pageMenu));
                 pageIndex++;
             }
 
             menu.controls.AddRange(buckets);
 
             // If there are still > perPage buckets (e.g. >64 controls -> 9+ buckets), group buckets
-            // recursively into a shallow tree (e.g. "Pages 1-8", "Pages 9-16", ...).
+            // recursively into a shallow tree labeled "Group 1", "Group 2", ...
             if (menu.controls.Count > perPage)
             {
-                created += BucketMenu(menu, perPage, builtPages, onMenuCreated);
+                created += BucketMenu(menu, perPage, builtPages, onMenuCreated, level + 1);
             }
 
             return created;

@@ -132,9 +132,7 @@ namespace Custom.NDMenuManager.Editor.Generators
                 return;
 
             string paramName = string.IsNullOrEmpty(group.ParameterName) ? group.MenuName : group.ParameterName;
-            int defaultVal = group.AllowAllOff
-                ? Mathf.Clamp(group.DefaultIndex, 0, optionClips.Count - 1)
-                : Mathf.Clamp(group.DefaultIndex, 0, optionClips.Count - 1);
+            int defaultVal = Mathf.Clamp(group.DefaultIndex, 0, optionClips.Count - 1);
 
             var actualType = AddParameterIfMissing(controller, paramName, AnimatorControllerParameterType.Int, defaultVal);
 
@@ -224,8 +222,18 @@ namespace Custom.NDMenuManager.Editor.Generators
                 transToOff.canTransitionToSelf = false;
                 AddIntCondition(transToOff, paramName, actualType, 0);
 
+                var seenValues = new HashSet<int>();
                 foreach (var (val, name, clip) in states)
                 {
+                    if (!seenValues.Add(val))
+                    {
+                        NDMenuErrorReporter.ReportWarning(
+                            "Duplicate Int slot skipped in controller",
+                            $"Shared Int parameter '{paramName}' already has a state for value {val}; skipping duplicate transition for '{name}'.",
+                            controller);
+                        continue;
+                    }
+
                     var state = stateMachine.AddState(string.IsNullOrEmpty(name) ? $"Val_{val}" : name);
                     state.motion = clip;
                     state.writeDefaultValues = writeDefaults;
@@ -244,8 +252,18 @@ namespace Custom.NDMenuManager.Editor.Generators
             }
             else
             {
+                var seenValues = new HashSet<int>();
                 foreach (var (val, name, clip) in states)
                 {
+                    if (!seenValues.Add(val))
+                    {
+                        NDMenuErrorReporter.ReportWarning(
+                            "Duplicate Int slot skipped in controller",
+                            $"Shared Int parameter '{paramName}' already has a state for value {val}; skipping duplicate transition for '{name}'.",
+                            controller);
+                        continue;
+                    }
+
                     if (val == 0)
                     {
                         NDMenuErrorReporter.ReportError(
@@ -287,6 +305,7 @@ namespace Custom.NDMenuManager.Editor.Generators
                             value = val,
                             type = VRC.SDKBase.VRC_AvatarParameterDriver.ChangeType.Set
                         });
+                        onAssetCreated?.Invoke(driver);
                     }
 
                     var transToRecovery = state.AddTransition(recoveryState);
